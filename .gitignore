@@ -1,1 +1,7 @@
 /data
+.env
+WorkPlan.md
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
