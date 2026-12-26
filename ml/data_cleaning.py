@@ -122,15 +122,17 @@ def clean_radar(radar, paths, skip_lowest=None):
 
     nights = hours.groupby("night").agg(good_share=("good", "mean"))
     nights["birds"] = hours[hours["good"]].groupby("night")["birds"].mean()
+    # before removing anything, only used by check_nights.py to find mistakes in our rules
+    nights["birds_unfiltered"] = hours.groupby("night")["birds"].mean()
     if "faulty_from" in RADARS[radar]:
         nights.loc[nights.index >= RADARS[radar]["faulty_from"], "good_share"] = 0.0
     nights["reliable"] = nights["good_share"] >= MIN_GOOD_SHARE
     nights.loc[~nights["reliable"], "birds"] = None  # "couldn't measure" is not zero birds
 
     first, last = night_of(birds.index[[0, -1]])
-    nights = nights.loc[first:last].round({"birds": 1, "good_share": 2}).reset_index()
+    nights = nights.loc[first:last].round({"birds": 1, "birds_unfiltered": 1, "good_share": 2}).reset_index()
     nights.insert(0, "radar", radar)
-    return nights[["radar", "night", "birds", "good_share", "reliable"]]
+    return nights[["radar", "night", "birds", "good_share", "reliable", "birds_unfiltered"]]
 
 
 def main():
