@@ -3,6 +3,9 @@ name = "nightflight"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
+    "lightgbm>=4.7.0",
+    "mlflow>=3.19.0",
     "pandas>=3.1.2",
     "requests>=2.34.2",
+    "scikit-learn>=1.10.0",
 ]

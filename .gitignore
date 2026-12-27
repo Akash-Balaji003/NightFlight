@@ -5,3 +5,5 @@ WorkPlan.md
 __pycache__/
 *.pyc
 .DS_Store
+mlflow.db
+mlruns/
