@@ -5,7 +5,9 @@ Usage (from the NightFlight folder):
     uv run ml/train.py
     uv run mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5001
 
-Learn from 2021-2024, compare on 2025. 2026 is the final exam, this script never scores it.
+How we compare: hide one year, learn from all the others, predict the hidden year. Repeat for
+every year. That gives far more big nights to judge on than one single year.
+2026 is the final exam: this script never learns from it and never scores it.
 """
 
 import logging
@@ -22,9 +24,8 @@ from data_cleaning import DATA_DIR, RADARS
 
 PROJECT_DIR = DATA_DIR.parent
 EXPERIMENT = "nightflight"
-TRAIN_YEARS = ["2021", "2022", "2023", "2024"]
-COMPARE_YEARS = ["2025"]
-WARN_SHARE = 0.10  # we may warn on 10% of the nights
+EXAM_YEAR = "2026"
+BIG_SHARE = 0.10  # a big night is in the busiest 10%
 
 LIGHTGBM_SETTINGS = {
     "n_estimators": 400,       # how many small trees
@@ -76,57 +77,101 @@ def in_log(model):
     return TransformedTargetRegressor(model, func=np.log1p, inverse_func=np.expm1)
 
 
+def top(values, groups, share):
+    """True for the highest values in each group, for example the busiest 10% of every year."""
+    return values.groupby(groups).rank(pct=True, method="first") > 1 - share
+
+
 def score(table, predictions):
     """The scores we compare models on. Every model must use this function."""
     result = table[["radar", "night", "birds"]].assign(predicted=predictions)
-    by_radar = result.groupby("radar")
-    big = by_radar["birds"].rank(pct=True) > 1 - WARN_SHARE
-    warned = by_radar["predicted"].rank(pct=True, method="first") > 1 - WARN_SHARE
+    result["year"] = result["night"].str[:4]
     error = (result["predicted"] - result["birds"]).abs()
+
+    # per radar: is this one of the busiest nights of the year at this radar?
+    groups = [result["year"], result["radar"]]
+    big = top(result["birds"], groups, BIG_SHARE)
+    warned = top(result["predicted"], groups, BIG_SHARE)
+
+    # for the region: put every radar on the same scale, then average the radars
+    for name in ["birds", "predicted"]:
+        log = np.log1p(result[name].clip(lower=0))
+        by_radar = log.groupby(result["radar"])
+        result[name] = (log - by_radar.transform("mean")) / by_radar.transform("std")
+    region = result.groupby("night").agg(
+        radars=("radar", "size"), birds=("birds", "mean"), predicted=("predicted", "mean")
+    )
+    region = region[region["radars"] >= 2]
+    year = region.index.str[:4]
+    region_big = top(region["birds"], year, BIG_SHARE)
+
     return {
-        "average_error": error.mean(),                  # birds per km2, lower is better
+        "average_error": error.mean(),              # birds per km2, lower is better
         "average_error_big_nights": error[big].mean(),
-        "big_nights_caught": 100 * warned[big].mean(),  # percent, guessing blindly gives about 10
+        "radar_caught": 100 * warned[big].mean(),   # percent of big nights at one radar
+        "region_caught": 100 * top(region["predicted"], year, BIG_SHARE)[region_big].mean(),
+        "region_caught_warn_20": 100 * top(region["predicted"], year, 0.20)[region_big].mean(),
+        "region_big_nights": int(region_big.sum()),
     }
+
+
+def make_model(name):
+    if name == "simple_guess":
+        return SimpleGuess()
+    if name == "lightgbm":
+        return in_log(lgb.LGBMRegressor(**LIGHTGBM_SETTINGS))
+    return in_log(RandomForestRegressor(**FOREST_SETTINGS))
+
+
+def learn(name, train):
+    if name == "simple_guess":
+        return make_model(name).fit(train)
+    return make_model(name).fit(make_inputs(train), train["birds"])
+
+
+def predict(name, model, table):
+    return model.predict(table if name == "simple_guess" else make_inputs(table))
 
 
 def main():
     logging.getLogger("mlflow").setLevel(logging.ERROR)  # hide long warnings
     table = pd.read_csv(TABLE_FILE)
+    table = table[table["night"].str[:4] < EXAM_YEAR].reset_index(drop=True)
     year = table["night"].str[:4]
-    train = table[year.isin(TRAIN_YEARS)]
-    compare = table[year.isin(COMPARE_YEARS)]
-    print(f"learn from {len(train)} rows, compare on {len(compare)} rows")
+    years = sorted(year.unique())
+    print(f"{len(table)} rows, hiding one year at a time: {', '.join(years)}")
 
     mlflow.set_tracking_uri(f"sqlite:///{PROJECT_DIR / 'mlflow.db'}")
     if mlflow.get_experiment_by_name(EXPERIMENT) is None:
         mlflow.create_experiment(EXPERIMENT, artifact_location=(PROJECT_DIR / "mlruns").as_uri())
     mlflow.set_experiment(EXPERIMENT)
 
-    models = {
-        "simple_guess": (SimpleGuess(), {}),
-        "lightgbm": (in_log(lgb.LGBMRegressor(**LIGHTGBM_SETTINGS)), LIGHTGBM_SETTINGS),
-        "random_forest": (in_log(RandomForestRegressor(**FOREST_SETTINGS)), FOREST_SETTINGS),
-    }
-
+    settings = {"simple_guess": {}, "lightgbm": LIGHTGBM_SETTINGS, "random_forest": FOREST_SETTINGS}
     results = {}
-    for name, (model, settings) in models.items():
+    for name in settings:
         with mlflow.start_run(run_name=name):
             mlflow.log_params({
                 "model": name,
                 "weather_model": WEATHER_MODEL,
-                "train_years": f"{TRAIN_YEARS[0]}-{TRAIN_YEARS[-1]}",
-                "compare_years": "-".join(COMPARE_YEARS),
-                "train_rows": len(train),
-                **settings,
+                "years": f"{years[0]}-{years[-1]}",
+                "compare": "hide one year at a time",
+                "rows": len(table),
+                **settings[name],
             })
 
-            if name == "simple_guess":
-                predictions = model.fit(train).predict(compare)
-            else:
-                inputs = make_inputs(train)
-                model.fit(inputs, train["birds"])
-                predictions = model.predict(make_inputs(compare))
+            predictions = pd.Series(np.nan, index=table.index)
+            for hidden in years:
+                model = learn(name, table[year != hidden])
+                predictions[year == hidden] = predict(name, model, table[year == hidden])
+            results[name] = score(table, predictions)
+            mlflow.log_metrics(results[name])
+            answers = table[["radar", "night", "birds"]].assign(predicted=predictions.round(1))
+            mlflow.log_text(answers.to_csv(index=False), "predictions.csv")
+
+            if name != "simple_guess":
+                # the model we would really use has learned from every year except the exam year
+                model = learn(name, table)
+                inputs = make_inputs(table)
                 mlflow.sklearn.log_model(
                     model, name="model", input_example=inputs.head(3),
                     serialization_format="cloudpickle",
@@ -135,21 +180,11 @@ def main():
                 importance = (importance / importance.sum()).sort_values(ascending=False).round(3)
                 mlflow.log_dict(importance.to_dict(), "importance.json")
 
-            results[name] = score(compare, predictions)
-            mlflow.log_metrics(results[name])
-            answers = compare[["radar", "night", "birds"]].assign(predicted=predictions.round(1))
-            mlflow.log_text(answers.to_csv(index=False), "predictions.csv")
-
-        if name != "simple_guess":
-            print(f"\n{name}, most used columns:")
-            print(importance.head(8).to_string())
-
     overview = pd.DataFrame(results).T
-    overview["better_than_guess_%"] = (
-        100 * (1 - overview["average_error"] / overview.loc["simple_guess", "average_error"])
-    )
-    print(f"\nscores on {'-'.join(COMPARE_YEARS)}:")
-    print(overview.round(1).to_string())
+    guess = overview.loc["simple_guess", "average_error"]
+    overview["better_than_guess_%"] = 100 * (1 - overview["average_error"] / guess)
+    print("\nscores over all hidden years:")
+    print(overview.round(1).T.to_string())
 
 
 if __name__ == "__main__":

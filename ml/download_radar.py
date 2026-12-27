@@ -1,4 +1,4 @@
-"""Download the monthly radar files from Aloft (about 4 GB in total).
+"""Download the monthly radar files from Aloft (about 5 GB in total).
 
 Usage (from the NightFlight folder):
     uv run ml/download_radar.py
@@ -14,7 +14,7 @@ import requests
 from data_cleaning import RADAR_DIR, RADARS
 
 BUCKET_URL = "https://aloftdata.s3-eu-west-1.amazonaws.com"
-YEARS = range(2021, 2027)  # weather forecasts to train with do not go back further
+YEARS = range(2019, 2027)  # weather forecasts to train with do not go back further
 
 
 def get(url, params=None):

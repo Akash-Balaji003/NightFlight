@@ -25,7 +25,7 @@ DAYS_BEFORE = 3
 
 # weather model -> first year with old forecasts
 MODELS = {
-    "jma_gsm": 2021,       # Japan's global model, has every year we need
+    "jma_gsm": 2019,       # Japan's global model, has every year we need
     "ecmwf_ifs025": 2024,  # Europe's model, only from early 2024
 }
 

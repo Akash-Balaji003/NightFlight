@@ -102,7 +102,7 @@ def build(nights):
         for season, months in {"spring": SPRING, "autumn": AUTUMN}.items():
             part = table[month.isin(months) & table["reliable"]][["radar", "night", "birds"]].copy()
             part.insert(2, "season", season)
-            part["day_of_year"] = pd.to_datetime(part["night"]).dt.dayofyear
+            part["day_of_year"] = pd.to_datetime(part["night"]).dt.day_of_year
             part = part.join(history, on="night").join(weather_columns(radar, season), on="night")
             parts.append(part)
     table = pd.concat(parts)
@@ -130,7 +130,7 @@ def main():
         busy = train.groupby(["radar", "season"])["birds"].rank(pct=True) >= 0.9
         look = ["birds", "tailwind", "sidewind", "rain", "clouds", "near_tailwind", "near_rain"]
         summary = train.groupby([train["season"], np.where(busy, "busiest 10%", "other nights")])[look]
-        print("\nforecast on busy nights and other nights, 2021-2024 (average):")
+        print("\nforecast on busy nights and other nights, up to 2024 (average):")
         print(summary.mean().round(2).to_string())
 
 
