@@ -108,7 +108,7 @@ def clean_radar(radar, paths, skip_lowest=None):
     paths = sorted(paths)
     birds = pd.concat([birds_per_km2(load_radar(p), skip_lowest) for p in paths]).sort_index()
 
-    months = [p.name.split("_")[2][:6] for p in paths]
+    months = sorted({p.name.split("_")[2][:6] for p in paths})
     hours = pd.concat([get_weather(radar, m) for m in months])
     hours = hours[~hours.index.duplicated()].sort_index()
     hours["birds"] = birds.resample("h").mean()

@@ -46,3 +46,8 @@ def make_rules(table):
         # to say "busier than x% of the nights" on the site
         "level_percentiles": [float(v) for v in levels.quantile(np.linspace(0, 1, 101))],
     }
+
+
+def busier_than(level, rules):
+    """Busier than x% of the migration nights in past years."""
+    return int(np.searchsorted(rules["level_percentiles"], level).clip(0, 100))

@@ -34,12 +34,17 @@ NIGHT_START, NIGHT_END = 18, 5  # UTC, both hours included
 BIRD_DELAY = 5                  # radar data can be 2 days late, so this is the last night we surely have
 
 
-def nightly_weather(place):
-    """Turn hourly forecasts for one place into one row per night."""
+def saved_forecast(place):
+    """The hourly forecasts we downloaded for training."""
     files = sorted((FORECAST_DIR / WEATHER_MODEL / place).glob("*.csv"))
     if not files:
         raise SystemExit(f"No forecasts for {place}, run download_weather_data.py first")
-    hours = pd.concat([pd.read_csv(f, parse_dates=["time"]) for f in files]).set_index("time")
+    return pd.concat([pd.read_csv(f, parse_dates=["time"]) for f in files])
+
+
+def nightly_weather(hours):
+    """Turn hourly forecasts for one place into one row per night."""
+    hours = hours.set_index("time")
     hours = hours[(hours.index.hour >= NIGHT_START) | (hours.index.hour <= NIGHT_END)].copy()
 
     # 350 and 10 degrees are both north, but their average is 180 (south). So average the
@@ -65,30 +70,44 @@ def add_tailwind(weather, heading):
     return weather.drop(columns=["push_east", "push_north"])
 
 
-def weather_columns(radar, season):
+def weather_columns(radar, season, get_forecast):
     """All weather columns for one radar in one season."""
-    here = add_tailwind(nightly_weather(radar), HEADING[season])
+    here = add_tailwind(nightly_weather(get_forecast(radar)), HEADING[season])
     table = here.copy()
     # birds wait for bad weather to pass, then leave together
     before = here.shift(1)
     for name in ["tailwind", "rain", "temperature", "pressure"]:
         table[f"{name}_change"] = here[name] - before[name]
     for distance, place in SOURCES[season].items():
-        there = add_tailwind(nightly_weather(place), HEADING[season])
+        there = add_tailwind(nightly_weather(get_forecast(place)), HEADING[season])
         for name in ["tailwind", "rain", "temperature", "clouds"]:
             table[f"{distance}_{name}"] = there[name]
     return table
 
 
-def bird_history(nights):
+def bird_history(nights, until=None):
     """What we already know about birds at this radar, at least BIRD_DELAY nights old."""
     birds = nights.set_index("night")["birds"]
-    every_night = pd.date_range(birds.index.min(), birds.index.max()).strftime("%Y-%m-%d")
+    every_night = pd.date_range(birds.index.min(), until or birds.index.max()).strftime("%Y-%m-%d")
     known = birds.reindex(every_night).shift(BIRD_DELAY)
     return pd.DataFrame({
         "last_birds": known,
         "last_week_birds": known.rolling(7, min_periods=2).mean(),
     })
+
+
+def add_inputs(rows, radar, season, history, get_forecast=saved_forecast):
+    """Add everything the model may see. Training and the live site both use this function,
+    so the live inputs can never be calculated differently from the training inputs.
+    """
+    rows = rows.copy()
+    rows.insert(2, "season", season)
+    rows["day_of_year"] = pd.to_datetime(rows["night"]).dt.day_of_year
+    return (
+        rows.join(history, on="night")
+        .join(weather_columns(radar, season, get_forecast), on="night")
+        .round(2)
+    )
 
 
 def build(nights):
@@ -100,14 +119,11 @@ def build(nights):
         history = bird_history(table)
         month = pd.to_datetime(table["night"]).dt.month
         for season, months in {"spring": SPRING, "autumn": AUTUMN}.items():
-            part = table[month.isin(months) & table["reliable"]][["radar", "night", "birds"]].copy()
-            part.insert(2, "season", season)
-            part["day_of_year"] = pd.to_datetime(part["night"]).dt.day_of_year
-            part = part.join(history, on="night").join(weather_columns(radar, season), on="night")
-            parts.append(part)
+            rows = table[month.isin(months) & table["reliable"]][["radar", "night", "birds"]]
+            parts.append(add_inputs(rows, radar, season, history))
     table = pd.concat(parts)
     # without any forecast there is nothing to learn from
-    return table.dropna(subset=["tailwind"]).sort_values(["night", "radar"]).round(2)
+    return table.dropna(subset=["tailwind"]).sort_values(["night", "radar"])
 
 
 def main():
