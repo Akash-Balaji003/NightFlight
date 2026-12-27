@@ -9,3 +9,12 @@ dependencies = [
     "requests>=2.34.2",
     "scikit-learn>=1.10.0",
 ]
+
+[dependency-groups]
+api = [
+    "fastapi[standard]>=0.168.5",
+]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]
