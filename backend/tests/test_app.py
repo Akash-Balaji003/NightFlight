@@ -57,6 +57,14 @@ def test_more_stops_catch_more_nights(client):
     assert (record["alarms"], record["caught"], record["missed"]) == (3, 2, 0)
 
 
+def test_limits_gives_all_six_and_never_catches_less(client):
+    records = client.get("/api/limits").json()
+    assert [r["share"] for r in records] == ["0.05", "0.10", "0.15", "0.20", "0.25", "0.30"]
+    caught = [r["caught"] for r in records]
+    assert caught == sorted(caught)
+    assert records[1] == client.get("/api/track-record").json()
+
+
 def test_one_night(client):
     assert client.get("/api/replay/2026-10-17").json()["stop"] is True
     assert client.get("/api/replay/2026-07-01").status_code == 404
@@ -89,3 +97,9 @@ def test_new_data_is_picked_up_without_a_restart(client, tmp_path):
 def test_security_headers(client):
     headers = client.get("/api/health").headers
     assert headers["x-frame-options"] == "DENY" and headers["x-content-type-options"] == "nosniff"
+    assert "default-src 'self'" in headers["content-security-policy"]
+
+
+def test_errors_are_not_cached(client):
+    assert "max-age" in client.get("/api/replay").headers["cache-control"]
+    assert "max-age" not in client.get("/api/replay/2026-07-01").headers.get("cache-control", "")

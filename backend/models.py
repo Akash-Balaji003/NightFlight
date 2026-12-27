@@ -31,6 +31,7 @@ class Radar(BaseModel):
 class Night(BaseModel):
     night: date
     stop: bool                  # our advice
+    level: float                # predicted: how busy, over all radars together
     busier_than: int            # predicted: busier than x% of nights
     real_busier_than: int       # what the radars measured afterwards
     big: bool                   # really one of the busiest 10%

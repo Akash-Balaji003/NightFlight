@@ -1,14 +1,15 @@
 """The NightFlight API. It only reads saved predictions, it never runs the model itself.
 
 Usage (from the NightFlight folder):
-    uv run --group api uvicorn backend.app:app --reload
-Then open http://localhost:8000/docs
+    uv run --group api uvicorn backend.app:app --reload --port 8005
+Then open http://localhost:8005/docs
 """
 
 from datetime import date
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -17,11 +18,18 @@ from backend.models import Forecast, Health, Night, Replay, StopShare, TrackReco
 
 SITE_DIR = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 
+# the browser may only load scripts, fonts and images from our own address
+CONTENT_POLICY = (
+    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+    "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
+
 app = FastAPI(
     title="NightFlight",
     description="Forecasts nightly bird migration two days ahead for North Sea wind farms.",
     version="1.0.0",
 )
+app.add_middleware(GZipMiddleware, minimum_size=1000)  # send large answers compressed
 
 
 @app.middleware("http")
@@ -30,7 +38,9 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"        # do not guess file types
     response.headers["X-Frame-Options"] = "DENY"                  # nobody may put us in a frame
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    if request.url.path.startswith("/api/"):
+    if not request.url.path.startswith("/docs"):  # the docs page loads its script from elsewhere
+        response.headers["Content-Security-Policy"] = CONTENT_POLICY
+    if request.url.path.startswith("/api/") and response.status_code == 200:
         response.headers["Cache-Control"] = "public, max-age=300"  # new data comes once a day
     return response
 
@@ -97,9 +107,8 @@ def replay_night(night: date, share: StopShare = StopShare.ten) -> Night:
     raise HTTPException(404, "No radar data for this night, or it is outside the season")
 
 
-@app.get("/api/track-record")
-def track_record(share: StopShare = StopShare.ten) -> TrackRecord:
-    """How often were we right, if turbines may stop on this share of the nights?"""
+def make_record(share):
+    """Count how often we were right with one limit."""
     year, nights = judged_nights(share)
     results = [night["result"] for night in nights]
     official = [night for night in nights if night["official_stop"]]
@@ -115,6 +124,18 @@ def track_record(share: StopShare = StopShare.ten) -> TrackRecord:
         official_stops=len(official),
         official_stops_matched=sum(night["stop"] for night in official),
     )
+
+
+@app.get("/api/track-record")
+def track_record(share: StopShare = StopShare.ten) -> TrackRecord:
+    """How often were we right, if turbines may stop on this share of the nights?"""
+    return make_record(share)
+
+
+@app.get("/api/limits")
+def limits() -> list[TrackRecord]:
+    """The track record of all six limits, to compare them."""
+    return [make_record(share) for share in StopShare]
 
 
 # the dashboard is served by the same app, so there is one address and one container
