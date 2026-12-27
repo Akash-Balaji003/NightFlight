@@ -4,15 +4,17 @@ Usage (from the NightFlight folder):
     uv run ml/predict_daily.py
     uv run ml/predict_daily.py 2026-10-17     a night in the past, to try it out
 
+Needs data/live/champion.joblib, made by export_champion.py. MLflow is not needed here, so this
+also runs in a small container online.
+
 Writes data/live/forecast.json      what the site shows now
        data/live/predictions.json   every live prediction we ever made, never changed afterwards
 """
 
 import json
-import logging
 import sys
 
-import mlflow
+import joblib
 import pandas as pd
 import requests
 
@@ -23,10 +25,10 @@ from data_cleaning import DATA_DIR, RADARS, clean_radar
 from download_radar import BUCKET_URL
 from download_weather_data import AREAS, COLUMNS, get_forecast
 from region import busier_than, region_level
-from train import PROJECT_DIR, make_inputs
-from train_live import REGISTERED_NAME
+from train import make_inputs
 
 LIVE_DIR = DATA_DIR / "live"
+CHAMPION_FILE = LIVE_DIR / "champion.joblib"
 DAILY_DIR = DATA_DIR / "raw" / "radar_daily"
 NEWEST_URL = "https://api.open-meteo.com/v1/forecast"
 DAYS_AHEAD = 2
@@ -109,23 +111,16 @@ def live_table(night, today):
     return pd.concat(parts, ignore_index=True)
 
 
-def load_champion():
-    mlflow.set_tracking_uri(f"sqlite:///{PROJECT_DIR / 'mlflow.db'}")
-    version = mlflow.MlflowClient().get_model_version_by_alias(REGISTERED_NAME, "champion")
-    model = mlflow.sklearn.load_model(f"models:/{REGISTERED_NAME}@champion")
-    rules = mlflow.artifacts.load_dict(f"runs:/{version.run_id}/rules.json")
-    return model, rules, int(version.version)
-
-
 def predict_night(night, today):
-    model, rules, version = load_champion()
+    champion = joblib.load(CHAMPION_FILE)
+    rules = champion["rules"]
     table = live_table(night, today)
-    birds = pd.Series(model.predict(make_inputs(table)), index=table.index)
+    birds = pd.Series(champion["model"].predict(make_inputs(table)), index=table.index)
     level = float(region_level(table, birds, rules["scale"]).iloc[0])
     return {
         "night": night,
         "made_at": pd.Timestamp.now("UTC").strftime("%Y-%m-%dT%H:%MZ"),
-        "model_version": version,
+        "model_version": champion["version"],
         "stop": level > rules["limits"][STOP_SHARE],
         "busier_than": busier_than(level, rules),
         "level": round(level, 3),
@@ -141,11 +136,13 @@ def predict_night(night, today):
 
 def save(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(content, indent=2))
+    # write a new file first and then swap, so the site can never read half a file
+    new = path.with_suffix(".new")
+    new.write_text(json.dumps(content, indent=2))
+    new.replace(path)
 
 
 def main():
-    logging.getLogger("mlflow").setLevel(logging.ERROR)
     today = pd.Timestamp.now("UTC").strftime("%Y-%m-%d")
 
     if len(sys.argv) > 1:  # trying out a night in the past, nothing is saved

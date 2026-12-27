@@ -1,0 +1,12 @@
+# only what the Dockerfile needs may go in, everything else stays out
+*
+!pyproject.toml
+!uv.lock
+!backend
+!ml
+!frontend
+backend/tests
+frontend/node_modules
+frontend/dist
+**/__pycache__
+**/.DS_Store

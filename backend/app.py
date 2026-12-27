@@ -38,10 +38,15 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"        # do not guess file types
     response.headers["X-Frame-Options"] = "DENY"                  # nobody may put us in a frame
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Strict-Transport-Security"] = "max-age=31536000"  # always use https
     if not request.url.path.startswith("/docs"):  # the docs page loads its script from elsewhere
         response.headers["Content-Security-Policy"] = CONTENT_POLICY
     if request.url.path.startswith("/api/") and response.status_code == 200:
         response.headers["Cache-Control"] = "public, max-age=300"  # new data comes once a day
+    elif request.url.path.startswith("/assets/"):  # a new version always gets a new name
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif not request.url.path.startswith("/api/"):  # always check for a new version of the page
+        response.headers["Cache-Control"] = "no-cache"
     return response
 
 
