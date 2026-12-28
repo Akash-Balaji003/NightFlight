@@ -86,7 +86,11 @@ def health() -> Health:
             found[name] = True
         except storage.DataMissing:
             found[name] = False
-    return Health(status="ok" if all(found.values()) else "missing data", **found)
+    return Health(
+        status="ok" if all(found.values()) else "missing data",
+        warnings=storage.status()["warnings"],
+        **found,
+    )
 
 
 @app.get("/api/forecast")

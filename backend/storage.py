@@ -42,5 +42,10 @@ def predictions():
     return read_json(LIVE_DIR / "predictions.json", default=[])
 
 
+def status():
+    """What check_forecasts.py found: how good the last forecasts were, and any warnings."""
+    return read_json(LIVE_DIR / "status.json", default={"warnings": []})
+
+
 def official_stops():
     return set(read_json(STOPS_FILE)["nights"])

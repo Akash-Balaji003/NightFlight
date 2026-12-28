@@ -76,3 +76,4 @@ class Health(BaseModel):
     status: str
     forecast: bool
     replay: bool
+    warnings: list[str]         # for example a radar that suddenly counts far too few birds

@@ -19,8 +19,9 @@ step() { echo; echo "== $1"; }
 step "Checking that everything is ready"
 command -v az > /dev/null || stop "the Azure tool is missing, run: brew install azure-cli"
 az account show > /dev/null 2>&1 || stop "you are not logged in, run: az login"
-for file in replay.json forecast.json champion.joblib; do
-  [ -f "data/live/$file" ] || stop "data/live/$file is missing"
+FILES="replay.json forecast.json champion.joblib training_table.csv"
+for file in $FILES; do
+  [ -f "data/live/$file" ] || stop "data/live/$file is missing, run: uv run ml/export_champion.py"
 done
 for image in web daily; do
   token=$(curl -s "https://ghcr.io/token?scope=repository:${IMAGES#ghcr.io/}-$image:pull" \
@@ -64,10 +65,17 @@ storage=$(output storageName)
 step "Copying the data and the champion to the shared folder"
 key=$(az storage account keys list --resource-group "$GROUP" --account-name "$storage" \
   --query "[0].value" --output tsv)
-for file in replay.json forecast.json champion.joblib; do
+for file in $FILES; do
+  # the online files change by themselves later, so an old copy from this computer must not win
+  there=$(AZURE_STORAGE_KEY="$key" az storage file exists --account-name "$storage" \
+    --share-name live --path "$file" --only-show-errors --query exists --output tsv)
+  if [ "$there" = "true" ]; then
+    echo "$file is already there, kept"
+    continue
+  fi
   AZURE_STORAGE_KEY="$key" az storage file upload --account-name "$storage" --share-name live \
     --source "data/live/$file" --path "$file" --no-progress --only-show-errors --output none
-  echo "$file"
+  echo "$file copied"
 done
 
 step "Running the daily job once, to see that it works"

@@ -41,4 +41,4 @@ RUN --mount=from=uv,source=/uv,target=/bin/uv \
     uv sync --frozen --no-install-project --no-dev
 COPY ml/ ml/
 USER 1000
-CMD ["python", "ml/predict_daily.py"]
+CMD ["python", "ml/daily.py"]

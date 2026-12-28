@@ -103,3 +103,9 @@ def test_security_headers(client):
 def test_errors_are_not_cached(client):
     assert "max-age" in client.get("/api/replay").headers["cache-control"]
     assert "max-age" not in client.get("/api/replay/2026-07-01").headers.get("cache-control", "")
+
+
+def test_health_shows_the_warnings_of_the_daily_check(client, tmp_path):
+    assert client.get("/api/health").json()["warnings"] == []
+    (tmp_path / "status.json").write_text(json.dumps({"warnings": ["nldhl counts far too few birds"]}))
+    assert client.get("/api/health").json()["warnings"] == ["nldhl counts far too few birds"]
